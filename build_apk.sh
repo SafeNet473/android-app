@@ -10,11 +10,13 @@
 #   BUILD_TOOLS      build-tools directory       (default: newest in $ANDROID_HOME/build-tools)
 #   ANDROID_JAR      android.jar                 (default: $ANDROID_HOME/platforms/$ANDROID_PLATFORM/android.jar)
 #   JAVA_HOME        a JDK 17 (javac, keytool)   (default: the javac on PATH)
+#   LAMBDA_STUBS     core-lambda-stubs.jar       (default: in BUILD_TOOLS)
 #
 # User-space toolchain (no root): a Temurin 17 JDK tarball plus Google's
 # commandline-tools, then
 #   sdkmanager --sdk_root=$HOME/Android/sdk "platforms;android-34" "build-tools;34.0.0"
-# Debian/Ubuntu packages also work: aapt dalvik-exchange apksigner zipalign openjdk-17-jdk-headless.
+# Distro packages (aapt dalvik-exchange apksigner zipalign) also work if
+# LAMBDA_STUBS points at a core-lambda-stubs.jar.
 set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 OUT="$HERE/out"
@@ -38,14 +40,23 @@ rm -rf "$OUT" && mkdir -p "$OUT/classes" "$OUT/dex"
 
 # 1. Manifest (the app has no resource files) -> unsigned apk shell.
 #    Gradle normally injects package/version/SDK levels; do the same here.
-sed -e 's#<manifest xmlns:android="http://schemas.android.com/apk/res/android">#<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.safenet.relay" android:versionCode="1" android:versionName="0.1"><uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />#' \
+sed -e 's#<manifest xmlns:android="http://schemas.android.com/apk/res/android">#<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.safenet.relay" android:versionCode="2" android:versionName="0.2"><uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />#' \
     "$SRC/AndroidManifest.xml" > "$OUT/AndroidManifest.xml"
 grep -q 'package="org.safenet.relay"' "$OUT/AndroidManifest.xml"
 aapt package -f -M "$OUT/AndroidManifest.xml" -I "$ANDROID_JAR" -F "$OUT/base.apk"
 
-# 2. Java -> classes (Java 8 bytecode for the dexer)
+# 2. Java -> classes (Java 8 bytecode for the dexer). The code uses lambdas:
+#    javac needs LambdaMetafactory, which android.jar lacks; build-tools ships
+#    it as core-lambda-stubs.jar (Gradle uses the same file). d8 desugars them.
+STUBS=${LAMBDA_STUBS:-}
+if [ -z "$STUBS" ]; then
+    for d in "${BUILD_TOOLS:-}" "$(dirname "$(command -v d8 || echo /x/x)")"; do
+        if [ -n "$d" ] && [ -f "${d%/}/core-lambda-stubs.jar" ]; then STUBS="${d%/}/core-lambda-stubs.jar"; break; fi
+    done
+fi
+[ -f "$STUBS" ] || { echo "core-lambda-stubs.jar not found (in build-tools; or set LAMBDA_STUBS)" >&2; exit 1; }
 javac -nowarn -Xlint:-options -source 8 -target 8 -encoding UTF-8 -bootclasspath "$ANDROID_JAR" \
-      -d "$OUT/classes" $(find "$SRC/java" -name '*.java')
+      -classpath "$STUBS" -d "$OUT/classes" $(find "$SRC/java" -name '*.java')
 
 # 3. classes -> classes.dex (d8 from build-tools; dx/dalvik-exchange from distro packages)
 if command -v d8 >/dev/null; then
