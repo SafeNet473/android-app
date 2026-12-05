@@ -52,7 +52,13 @@ public class RelayService extends Service {
         Boolean worn;
         long atMs;
         String hex;
-        String pending; // "FALL in 9 s" while waiting out the wearer's cancel window
+    }
+
+    /** A FALL/SOS the home screen shows: counting down, or sent and not yet dismissed. */
+    static final class Active {
+        int id, kind;
+        long fireAt;     // elapsedRealtime when it goes out
+        long sentAtWall; // 0 while still in the cancel window
     }
 
     /** An alert waiting out the grace period, per wearable. */
@@ -68,6 +74,9 @@ public class RelayService extends Service {
     private final Map<Integer, Integer> sentKind = new TreeMap<>();
 
     private static final Map<Integer, Heard> HEARD = Collections.synchronizedMap(new TreeMap<Integer, Heard>());
+    private static final Map<Integer, Active> ACTIVE = Collections.synchronizedMap(new TreeMap<Integer, Active>());
+    /** The status a running, scanning service has. */
+    static final String LISTENING = "listening";
     private static volatile String status = "stopped";
 
     static List<Heard> heard() {
@@ -77,6 +86,20 @@ public class RelayService extends Service {
     }
 
     static String status() { return status; }
+
+    static List<Active> active() {
+        synchronized (ACTIVE) {
+            return new ArrayList<>(ACTIVE.values());
+        }
+    }
+
+    /** The home screen's "OK" on a sent alert. Alerts still counting down stay. */
+    static void dismiss(int id) {
+        synchronized (ACTIVE) {
+            Active a = ACTIVE.get(id);
+            if (a != null && a.sentAtWall != 0) ACTIVE.remove(id);
+        }
+    }
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private Settings settings;
@@ -143,7 +166,7 @@ public class RelayService extends Service {
             /* Android 14+ refuses a connectedDevice service without the Bluetooth
              * permission, and Android 12+ refuses some background starts. */
             Log.e(TAG, "cannot run in the foreground: " + e);
-            status = "stopped: open the app and press Save & start";
+            status = "stopped: open the app and allow Bluetooth";
             stopSelf();
             return;
         }
@@ -160,6 +183,9 @@ public class RelayService extends Service {
     public void onDestroy() {
         handler.removeCallbacksAndMessages(null);
         stopScan();
+        for (Pending p : pending.values()) {
+            ACTIVE.remove(p.adv.wearableId); // its alert will never go out now
+        }
         try {
             unregisterReceiver(btState);
         } catch (IllegalArgumentException ignored) { // never registered
@@ -191,7 +217,7 @@ public class RelayService extends Service {
                     .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
                     .build();
             scanner.startScan(filters, ss, callback);
-            status = "listening";
+            status = LISTENING;
         } catch (SecurityException e) {
             status = "missing Bluetooth permission: open the app";
             scanner = null;
@@ -242,11 +268,6 @@ public class RelayService extends Service {
                 onEvent(a, r.getRssi(), h.battPct);
             }
         }
-        Pending p = pending.get(a.wearableId);
-        if (p != null) {
-            h.pending = SnAdvert.kindName(p.adv.eventKind) + " in "
-                    + Math.max(0, (p.fireAt - SystemClock.elapsedRealtime() + 999) / 1000) + " s";
-        }
         updateStatus(false);
     }
 
@@ -254,58 +275,79 @@ public class RelayService extends Service {
      * root does) before going out; CANCEL stops a waiting one, or sends a
      * follow-up if it already went. Runs on the main thread (scan callbacks). */
     private void onEvent(final SnAdvert a, int rssi, int batt) {
-        final int id = a.wearableId;
         if (a.eventKind == SnAdvert.KIND_CANCEL) {
-            Pending p = pending.remove(id);
-            if (p != null) {
-                handler.removeCallbacks(p.task);
-                Log.i(TAG, "wearable " + id + " cancelled its " + SnAdvert.kindName(p.adv.eventKind)
-                        + " within the grace period: nothing sent");
-                return;
-            }
-            Integer sent = sentKind.remove(id);
-            if (sent != null) {
-                AlertSender.sendCancelled(this, a, rssi, sent);
-            }
+            onCancel(a, rssi);
+        } else if (a.eventKind == SnAdvert.KIND_FALL || a.eventKind == SnAdvert.KIND_SOS) {
+            startCountdown(a, rssi, batt);
+        }
+    }
+
+    private void onCancel(SnAdvert a, int rssi) {
+        int id = a.wearableId;
+        ACTIVE.remove(id);
+        Pending p = pending.remove(id);
+        if (p != null) {
+            handler.removeCallbacks(p.task);
+            settings.setLastAlert(id, p.adv.eventKind, System.currentTimeMillis(), "cancelled in time, nothing sent");
+            AlertSender.notifyCancelledInTime(this, id, p.adv.eventKind);
+            Log.i(TAG, "wearable " + id + " cancelled its " + SnAdvert.kindName(p.adv.eventKind)
+                    + " within the grace period: nothing sent");
             return;
         }
-        if (a.eventKind != SnAdvert.KIND_FALL && a.eventKind != SnAdvert.KIND_SOS) {
-            return;
+        Integer sent = sentKind.remove(id);
+        if (sent != null) {
+            settings.setLastAlert(id, sent, System.currentTimeMillis(), "sent, then cancelled");
+            AlertSender.sendCancelled(this, a, rssi, sent);
         }
+    }
+
+    private void startCountdown(SnAdvert a, int rssi, int batt) {
+        final int id = a.wearableId;
+        final long grace = SnAdvert.graceMs(a.eventKind);
         Pending old = pending.remove(id);
         if (old != null) handler.removeCallbacks(old.task);
         final Pending p = new Pending();
         p.adv = a;
         p.rssi = rssi;
         p.batt = batt;
-        p.fireAt = SystemClock.elapsedRealtime() + SnAdvert.graceMs(a.eventKind);
+        p.fireAt = SystemClock.elapsedRealtime() + grace;
         p.task = new Runnable() {
             @Override
             public void run() {
                 if (pending.get(id) != p) return;
                 pending.remove(id);
                 sentKind.put(id, p.adv.eventKind);
+                Active act = ACTIVE.get(id);
+                if (act != null) act.sentAtWall = System.currentTimeMillis();
+                settings.setLastAlert(id, p.adv.eventKind, System.currentTimeMillis(), "sent");
                 AlertSender.send(RelayService.this, p.adv, p.rssi, p.batt, false);
             }
         };
         pending.put(id, p);
-        handler.postDelayed(p.task, SnAdvert.graceMs(a.eventKind));
+
+        Active act = new Active();
+        act.id = id;
+        act.kind = a.eventKind;
+        act.fireAt = p.fireAt;
+        ACTIVE.put(id, act);
+        settings.setLastAlert(id, a.eventKind, System.currentTimeMillis(), "waiting for the wearer");
+        AlertSender.notifyPending(this, id, a.eventKind, System.currentTimeMillis() + grace);
+
+        handler.postDelayed(p.task, grace);
         Log.i(TAG, "wearable " + id + ": " + SnAdvert.kindName(a.eventKind) + ", sending in "
-                + SnAdvert.graceMs(a.eventKind) / 1000 + " s unless cancelled");
+                + grace / 1000 + " s unless cancelled");
     }
 
     private void updateStatus(boolean force) {
         long now = SystemClock.elapsedRealtime();
         if (!force && now - lastStatusUpdate < 15000) return;
         lastStatusUpdate = now;
-        StringBuilder sb = new StringBuilder(status);
-        List<Heard> hs = heard();
-        if (!hs.isEmpty()) {
-            sb.append(" - ");
-            for (Heard h : hs) {
-                sb.append("W").append(h.id).append(" ").append((now - h.atMs) / 1000).append("s ago  ");
-            }
+        StringBuilder sb = new StringBuilder(LISTENING.equals(status) ? "" : status);
+        for (Heard h : heard()) {
+            if (sb.length() > 0) sb.append(" - ");
+            sb.append(settings.label(h.id)).append(" heard ").append(ago(now - h.atMs));
         }
+        if (sb.length() == 0) sb.append("No wearer heard yet");
         NotificationManager nm = getSystemService(NotificationManager.class);
         if (nm != null) nm.notify(STATUS_ID, statusNotification(sb.toString().trim()));
     }
@@ -315,11 +357,29 @@ public class RelayService extends Service {
         PendingIntent pi = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this, STATUS_CHANNEL)
                 .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
-                .setContentTitle("SafeNet relay is watching for alerts")
+                .setContentTitle(watchingText(this))
                 .setContentText(text)
                 .setOngoing(true)
                 .setContentIntent(pi)
                 .build();
+    }
+
+    /** "Watching Alice and Bob", "Watching 3 wearers" or "Watching all SafeNet wearers". */
+    static String watchingText(Context ctx) {
+        List<SetupLink.Wearer> ws = new Settings(ctx).wearers();
+        if (ws.isEmpty()) return "Watching all SafeNet wearers";
+        if (ws.size() == 1) return "Watching " + ws.get(0).label();
+        if (ws.size() == 2) return "Watching " + ws.get(0).label() + " and " + ws.get(1).label();
+        return "Watching " + ws.size() + " wearers";
+    }
+
+    /** "just now", "40 s ago", "5 min ago", "2 h ago". */
+    static String ago(long ms) {
+        long s = ms / 1000;
+        if (s < 5) return "just now";
+        if (s < 120) return s + " s ago";
+        if (s < 7200) return s / 60 + " min ago";
+        return s / 3600 + " h ago";
     }
 
     static void createChannels(Context ctx) {
@@ -337,6 +397,12 @@ public class RelayService extends Service {
     static void start(Context ctx) {
         new Settings(ctx).setRunning(true);
         ctx.startForegroundService(new Intent(ctx, RelayService.class));
+    }
+
+    /** (Re)starts the service, e.g. after the company ID changed: the scan filter holds it. */
+    static void restart(Context ctx) {
+        ctx.stopService(new Intent(ctx, RelayService.class));
+        start(ctx);
     }
 
     static void stop(Context ctx) {

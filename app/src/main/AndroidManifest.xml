@@ -31,7 +31,8 @@
         android:label="SafeNet Relay"
         android:icon="@android:drawable/ic_dialog_alert"
         android:allowBackup="false"
-        android:usesCleartextTraffic="true">
+        android:usesCleartextTraffic="true"
+        android:theme="@android:style/Theme.DeviceDefault.Light.DarkActionBar">
 
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
@@ -39,6 +40,25 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- The setup wizard. The dashboard's QR code holds a
+             safenet://setup?u=..&c=..&s=..&w=.. link: the phone's camera offers
+             to open it, which lands here. singleTask: a second scan reuses the
+             open wizard (onNewIntent) instead of stacking another. configChanges:
+             turning the phone does not restart the wizard. -->
+        <activity android:name=".SetupActivity" android:exported="true"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="safenet" android:host="setup" />
+            </intent-filter>
+        </activity>
+
+        <activity android:name=".SettingsActivity" android:exported="false"
+            android:parentActivityName=".MainActivity" />
 
         <service
             android:name=".RelayService"

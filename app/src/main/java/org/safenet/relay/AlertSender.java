@@ -36,33 +36,51 @@ final class AlertSender {
         final Location loc = s.shareLocation() ? lastLocation(ctx) : null;
         final String when = new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date());
         final String what = (test ? "TEST " : "") + SnAdvert.kindName(a.eventKind);
+        final String who = s.longLabel(a.wearableId);
 
         StringBuilder msg = new StringBuilder();
-        msg.append("SafeNet ALERT: ").append(what).append(" from wearable ").append(a.wearableId)
-                .append(" at ").append(when).append(" (heard by phone, signal ").append(rssi)
-                .append(" dBm");
+        msg.append("SafeNet ALERT: ").append(what).append(" - ").append(who).append(" at ").append(when);
+        if (!s.site().isEmpty()) msg.append(", ").append(s.site());
+        msg.append(". Heard by phone, signal ").append(rssi).append(" dBm");
         if (battPct != SnAdvert.BATT_UNKNOWN) msg.append(", battery ").append(battPct).append("%");
-        msg.append(").");
+        msg.append(".");
         if (loc != null) {
             msg.append(String.format(Locale.US, " Phone location: https://maps.google.com/?q=%.6f,%.6f (+-%d m)",
                     loc.getLatitude(), loc.getLongitude(), Math.round(loc.getAccuracy())));
         }
         final String text = msg.toString();
 
-        notifyHere(ctx, a.wearableId, "SafeNet: " + what + " - wearable " + a.wearableId, text);
+        notifyHere(ctx, a.wearableId, "SafeNet: " + what + " - " + s.label(a.wearableId), text, 0);
         sendSms(ctx, s.smsNumbers(), text);
         post(s.webhookUrl(), json(test ? "test" : "alert", a.wearableId, a.eventKind, a.eventSeq,
                 s.company(), rssi, battPct, loc));
         Log.i(TAG, text);
     }
 
+    /** A FALL/SOS just started: ring this phone with a countdown to when it goes out. */
+    static void notifyPending(Context ctx, int wearableId, int kind, long fireAtWallMs) {
+        Settings s = new Settings(ctx);
+        String name = s.label(wearableId);
+        String text = SnAdvert.kindName(kind) + " from " + s.longLabel(wearableId)
+                + ". The alert goes out unless " + name + " presses the green button.";
+        notifyHere(ctx, wearableId, "SafeNet: " + SnAdvert.kindName(kind) + " - " + name, text, fireAtWallMs);
+    }
+
+    /** The wearer pressed green inside the cancel window: nothing was sent. */
+    static void notifyCancelledInTime(Context ctx, int wearableId, int kind) {
+        Settings s = new Settings(ctx);
+        String text = s.label(wearableId) + " pressed green: the " + SnAdvert.kindName(kind)
+                + " was cancelled and no alert was sent.";
+        notifyHere(ctx, wearableId, "SafeNet: cancelled - " + s.label(wearableId), text, 0);
+    }
+
     /** The wearer pressed green after we had already sent the alert. */
     static void sendCancelled(Context ctx, SnAdvert a, int rssi, int cancelledKind) {
         Settings s = new Settings(ctx);
         String when = new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date());
-        String text = "SafeNet: wearable " + a.wearableId + " CANCELLED its "
-                + SnAdvert.kindName(cancelledKind) + " alert at " + when + " (the wearer pressed green).";
-        notifyHere(ctx, a.wearableId, "SafeNet: alert cancelled - wearable " + a.wearableId, text);
+        String text = "SafeNet: " + s.longLabel(a.wearableId) + " CANCELLED the "
+                + SnAdvert.kindName(cancelledKind) + " alert at " + when + " (pressed the green button).";
+        notifyHere(ctx, a.wearableId, "SafeNet: alert cancelled - " + s.label(a.wearableId), text, 0);
         sendSms(ctx, s.smsNumbers(), text);
         post(s.webhookUrl(), json("cancel", a.wearableId, cancelledKind, a.eventSeq, s.company(),
                 rssi, SnAdvert.BATT_UNKNOWN, null));
@@ -80,20 +98,25 @@ final class AlertSender {
         }
     }
 
-    private static void notifyHere(Context ctx, int wearableId, String title, String text) {
+    /** countdownToWallMs > 0 shows a running countdown to that time. */
+    private static void notifyHere(Context ctx, int wearableId, String title, String text,
+                                   long countdownToWallMs) {
         NotificationManager nm = ctx.getSystemService(NotificationManager.class);
         Intent open = new Intent(ctx, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         PendingIntent pi = PendingIntent.getActivity(ctx, 0, open, PendingIntent.FLAG_IMMUTABLE);
-        Notification n = new Notification.Builder(ctx, ALERT_CHANNEL)
+        Notification.Builder b = new Notification.Builder(ctx, ALERT_CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_dialog_alert)
                 .setContentTitle(title)
                 .setContentText(text)
                 .setStyle(new Notification.BigTextStyle().bigText(text))
                 .setCategory(Notification.CATEGORY_ALARM)
                 .setContentIntent(pi)
-                .setAutoCancel(true)
-                .build();
-        if (nm != null) nm.notify(1000 + wearableId, n);
+                .setAutoCancel(true);
+        if (countdownToWallMs > 0) {
+            b.setWhen(countdownToWallMs).setShowWhen(true).setUsesChronometer(true)
+                    .setChronometerCountDown(true).setTimeoutAfter(countdownToWallMs - System.currentTimeMillis() + 2000);
+        }
+        if (nm != null) nm.notify(1000 + wearableId, b.build());
     }
 
     private static void sendSms(Context ctx, String numbers, String text) {
@@ -156,28 +179,47 @@ final class AlertSender {
 
     private static void postWithRetry(String url, String json) {
         for (int attempt = 1; attempt <= 5; attempt++) {
-            try {
-                HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-                c.setConnectTimeout(10000);
-                c.setReadTimeout(10000);
-                c.setRequestMethod("POST");
-                c.setDoOutput(true);
-                c.setRequestProperty("Content-Type", "application/json");
-                OutputStream os = c.getOutputStream();
-                os.write(json.getBytes(StandardCharsets.UTF_8));
-                os.close();
-                int code = c.getResponseCode();
-                c.disconnect();
-                if (code >= 200 && code < 300) return;
-                Log.w(TAG, "webhook HTTP " + code);
-            } catch (Exception e) {
-                Log.w(TAG, "webhook attempt " + attempt + " failed: " + e);
-            }
+            String err = postOnce(url, json);
+            if (err == null) return;
+            Log.w(TAG, "webhook attempt " + attempt + " failed: " + err);
             try {
                 Thread.sleep(5000L * attempt);
             } catch (InterruptedException e) {
                 return;
             }
         }
+    }
+
+    /** One POST. Returns null on HTTP 2xx, else what went wrong, in words. Blocks. */
+    static String postOnce(String url, String json) {
+        try {
+            HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+            c.setConnectTimeout(10000);
+            c.setReadTimeout(10000);
+            c.setRequestMethod("POST");
+            c.setDoOutput(true);
+            c.setRequestProperty("Content-Type", "application/json");
+            OutputStream os = c.getOutputStream();
+            os.write(json.getBytes(StandardCharsets.UTF_8));
+            os.close();
+            int code = c.getResponseCode();
+            c.disconnect();
+            return code >= 200 && code < 300 ? null : "the server answered HTTP " + code;
+        } catch (Exception e) {
+            return e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage());
+        }
+    }
+
+    /**
+     * The setup wizard's test: one POST of type "test" for the first watched
+     * wearable (or 64), no SMS. Blocks; run it off the main thread.
+     * Returns null on success, else the reason.
+     */
+    static String postTest(Context ctx) {
+        Settings s = new Settings(ctx);
+        if (s.webhookUrl().isEmpty()) return "no web address is set";
+        int id = s.wearers().isEmpty() ? SnAdvert.WEAR_MIN : s.wearers().get(0).id;
+        return postOnce(s.webhookUrl(), json("test", id, SnAdvert.KIND_SOS, 0, s.company(), 0,
+                SnAdvert.BATT_UNKNOWN, null));
     }
 }

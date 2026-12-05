@@ -3,6 +3,9 @@ package org.safenet.relay;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /** The app's settings and per-wearable state, in SharedPreferences. */
 final class Settings {
     private static final String PREFS = "safenet_relay";
@@ -12,37 +15,106 @@ final class Settings {
         p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
+    /* ---- configuration ---- */
+
     String smsNumbers() { return p.getString("sms", ""); }
     String webhookUrl() { return p.getString("webhook", ""); }
-    /** Comma-separated wearable IDs to watch; empty = every SafeNet wearable heard. */
-    String watchIds() { return p.getString("watch", ""); }
+    /** The site's name from the setup QR, e.g. "Sunrise House". "" if none. */
+    String site() { return p.getString("site", ""); }
     /** The customer's company ID (manufacturer ID in the advert); 0xFFFF = unprovisioned SafeNet. */
     int company() { return p.getInt("company", SnAdvert.DEFAULT_COMPANY); }
     boolean running() { return p.getBoolean("running", false); }
     boolean shareLocation() { return p.getBoolean("share_location", true); }
+    /** The first-run wizard has been completed. */
+    boolean setupDone() { return p.getBoolean("setup_done", false); }
 
-    void save(String sms, String webhook, String watch, int company, boolean shareLocation) {
+    /** Wearables to watch, with names. Empty = every SafeNet wearable heard. */
+    List<SetupLink.Wearer> wearers() {
+        String w = p.getString("wearers", null);
+        if (w == null) w = p.getString("watch", "").replaceAll("\\s+", ","); // before 0.2: bare IDs
+        try {
+            return SetupLink.parseWearers(w);
+        } catch (IllegalArgumentException e) {
+            return new ArrayList<>();
+        }
+    }
+
+    /** Applies a scanned setup link. SMS numbers and the location choice stay as they are. */
+    void applySetup(SetupLink l) {
+        p.edit().putString("webhook", l.webhookUrl).putInt("company", l.company)
+                .putString("site", l.site).putString("wearers", SetupLink.encodeWearers(l.wearers))
+                .remove("watch").apply();
+    }
+
+    void save(String sms, String webhook, int company, String site, List<SetupLink.Wearer> wearers,
+              boolean shareLocation) {
         p.edit().putString("sms", sms.trim()).putString("webhook", webhook.trim())
-                .putString("watch", watch.trim()).putInt("company", company)
+                .putInt("company", company).putString("site", site.trim())
+                .putString("wearers", SetupLink.encodeWearers(wearers)).remove("watch")
                 .putBoolean("share_location", shareLocation).apply();
     }
 
+    void setSmsNumbers(String sms) { p.edit().putString("sms", sms.trim()).apply(); }
     void setRunning(boolean on) { p.edit().putBoolean("running", on).apply(); }
+    void setSetupDone(boolean on) { p.edit().putBoolean("setup_done", on).apply(); }
 
     boolean watches(int wearableId) {
-        String w = watchIds();
-        if (w.isEmpty()) return true;
-        for (String s : w.split("[,\\s]+")) {
-            try {
-                if (Integer.parseInt(s) == wearableId) return true;
-            } catch (NumberFormatException ignored) {
-            }
+        List<SetupLink.Wearer> ws = wearers();
+        if (ws.isEmpty()) return true;
+        for (SetupLink.Wearer w : ws) {
+            if (w.id == wearableId) return true;
         }
         return false;
     }
+
+    /** "Alice", or "Wearable 64" if the setup gave no name. */
+    String label(int wearableId) {
+        for (SetupLink.Wearer w : wearers()) {
+            if (w.id == wearableId) return w.label();
+        }
+        return "Wearable " + wearableId;
+    }
+
+    /** "Alice (wearable 64)", or "wearable 64" without a name: for SMS and notifications. */
+    String longLabel(int wearableId) {
+        String l = label(wearableId);
+        return l.equals("Wearable " + wearableId) ? "wearable " + wearableId
+                : l + " (wearable " + wearableId + ")";
+    }
+
+    /* ---- per-wearable state ---- */
 
     /** Last event_seq seen from a wearable, or -1 if never seen. */
     int lastSeq(int wearableId) { return p.getInt("seq_" + wearableId, -1); }
 
     void setLastSeq(int wearableId, int seq) { p.edit().putInt("seq_" + wearableId, seq).apply(); }
+
+    /** The latest FALL/SOS of a wearable, for the home screen. */
+    static final class LastAlert {
+        final int kind;
+        final long atWallMs;
+        final String outcome; // "waiting", "sent", "cancelled by the wearer", ...
+
+        LastAlert(int kind, long atWallMs, String outcome) {
+            this.kind = kind;
+            this.atWallMs = atWallMs;
+            this.outcome = outcome;
+        }
+    }
+
+    /** null if this phone never saw an alert from the wearable. */
+    LastAlert lastAlert(int wearableId) {
+        String s = p.getString("alert_" + wearableId, null);
+        if (s == null) return null;
+        String[] f = s.split("\\|", 3);
+        try {
+            return new LastAlert(Integer.parseInt(f[0]), Long.parseLong(f[1]), f.length > 2 ? f[2] : "");
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    void setLastAlert(int wearableId, int kind, long atWallMs, String outcome) {
+        p.edit().putString("alert_" + wearableId, kind + "|" + atWallMs + "|" + outcome).apply();
+    }
 }
