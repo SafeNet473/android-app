@@ -26,7 +26,7 @@ public class SnAdvertTest {
               "battery 87 %, 4.00 V");
         check(SnAdvert.batteryPct(b(0xff, 0, 0)) == SnAdvert.BATT_UNKNOWN
               && SnAdvert.batteryPct(null) == SnAdvert.BATT_UNKNOWN, "battery unknown");
-        check(SnAdvert.graceMs(SnAdvert.KIND_FALL) == 13000 && SnAdvert.graceMs(SnAdvert.KIND_SOS) == 3000,
+        check(SnAdvert.graceMs(SnAdvert.KIND_FALL) == 20000 && SnAdvert.graceMs(SnAdvert.KIND_SOS) == 5000,
               "grace periods match safenet_proto.h");
         check(SnAdvert.kindName(3).equals("CANCEL"), "kind names");
         System.out.println((fails == 0 ? "all passed" : "FAILED") + " (" + checks + " checks)");

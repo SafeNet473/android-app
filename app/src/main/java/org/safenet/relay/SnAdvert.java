@@ -27,8 +27,8 @@ public final class SnAdvert {
     static final int F_WORN = 0x80;
 
     /** How long the wearer can cancel (SN_GRACE_FALL_MS / SN_GRACE_SOS_MS). */
-    public static final long GRACE_FALL_MS = 13000;
-    public static final long GRACE_SOS_MS = 3000;
+    public static final long GRACE_FALL_MS = 20000;
+    public static final long GRACE_SOS_MS = 5000;
 
     public static final int BATT_UNKNOWN = 0xFF;
 

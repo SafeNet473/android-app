@@ -1,0 +1,5 @@
+out/
+debug.keystore
+SafeNetRelay.apk
+*.class
+*.idsig
