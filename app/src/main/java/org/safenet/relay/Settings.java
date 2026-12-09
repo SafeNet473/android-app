@@ -54,6 +54,24 @@ final class Settings {
                 .putBoolean("share_location", shareLocation).apply();
     }
 
+    /**
+     * The hub's current list (HubSync). An empty list from the hub is ignored:
+     * the phone then keeps the list it has. Returns true when the company ID
+     * changed, so the scan filter has to be set again.
+     */
+    boolean applyHub(int company, String site, List<SetupLink.Wearer> ws, long atWallMs) {
+        boolean newCompany = company > 0 && company != company();
+        SharedPreferences.Editor e = p.edit().putLong("hub_synced", atWallMs);
+        if (newCompany) e.putInt("company", company);
+        if (site != null && !site.trim().isEmpty()) e.putString("site", site.trim());
+        if (!ws.isEmpty()) e.putString("wearers", SetupLink.encodeWearers(ws)).remove("watch");
+        e.apply();
+        return newCompany;
+    }
+
+    /** When the wearer list last came from the hub (wall ms), 0 = never. */
+    long hubSynced() { return p.getLong("hub_synced", 0); }
+
     void setSmsNumbers(String sms) { p.edit().putString("sms", sms.trim()).apply(); }
     void setRunning(boolean on) { p.edit().putBoolean("running", on).apply(); }
     void setSetupDone(boolean on) { p.edit().putBoolean("setup_done", on).apply(); }

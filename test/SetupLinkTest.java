@@ -28,6 +28,14 @@ public class SetupLinkTest {
         check(SetupLink.hostOf(p.webhookUrl).equals("sn.example.org") && p.encrypted(), "https host");
 
         check(SetupLink.parse("safenet://setup?u=http%3A%2F%2Fpi%2Fphone%2Ft").wearers.isEmpty(), "no w= watches all");
+
+        // The hub's wearer list, next to the alert address (HubSync, 2026-12-09)
+        check("https://sn.example.org/phone/abc/wearers".equals(SetupLink.wearersUrl("https://sn.example.org/phone/abc")), "wearers URL");
+        check("http://192.168.1.20:8080/phone/ab12cd/wearers".equals(SetupLink.wearersUrl("http://192.168.1.20:8080/phone/ab12cd/")), "wearers URL: port, trailing slash");
+        check("https://h/phone/t/wearers".equals(SetupLink.wearersUrl("https://h/phone/t?x=1")), "wearers URL: query dropped");
+        check(SetupLink.wearersUrl("https://hooks.example.com/alert") == null, "not a hub: no wearers URL");
+        check(SetupLink.wearersUrl("https://h/phone/") == null, "no token: no wearers URL");
+        check(SetupLink.wearersUrl("") == null && SetupLink.wearersUrl(null) == null, "empty: no wearers URL");
         check(SetupLink.parse("SAFENET://SETUP?u=http%3A%2F%2Fpi%2Fp&c=0x1a2b").company == 0x1A2B, "case, 0x prefix");
 
         check(throwsOn("https://example.org"), "not a setup link");

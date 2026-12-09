@@ -118,6 +118,26 @@ public final class SetupLink {
         }
     }
 
+    /**
+     * Where the hub serves its current wearer list, from the alert web
+     * address: ".../phone/<token>" gives ".../phone/<token>/wearers". null
+     * when the address is not a SafeNet hub's (another webhook): then the
+     * list only changes by a new QR code or by hand.
+     */
+    public static String wearersUrl(String webhook) {
+        if (webhook == null || hostOf(webhook.trim()) == null) return null;
+        try {
+            URI u = new URI(webhook.trim());
+            String path = u.getRawPath() == null ? "" : u.getRawPath();
+            while (path.endsWith("/")) path = path.substring(0, path.length() - 1);
+            int at = path.indexOf("/phone/");
+            if (at < 0 || path.length() <= at + "/phone/".length()) return null;
+            return u.getScheme() + "://" + u.getRawAuthority() + path + "/wearers";
+        } catch (URISyntaxException e) {
+            return null;
+        }
+    }
+
     public boolean encrypted() {
         return webhookUrl.toLowerCase(Locale.US).startsWith("https:");
     }

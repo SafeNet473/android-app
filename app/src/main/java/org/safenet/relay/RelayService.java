@@ -136,6 +136,27 @@ public class RelayService extends Service {
         }
     };
 
+    /** Asks the hub for its current wearer list (HubSync), then every EVERY_MS. */
+    private final Runnable hubSync = new Runnable() {
+        @Override
+        public void run() {
+            syncHub();
+            handler.removeCallbacks(this);
+            handler.postDelayed(this, HubSync.EVERY_MS);
+        }
+    };
+    private volatile long lastSync;
+
+    private void syncHub() {
+        lastSync = SystemClock.elapsedRealtime();
+        HubSync.start(settings, new HubSync.Done() {
+            @Override
+            public void applied(boolean companyChanged) {
+                if (companyChanged) handler.post(restart); // the scan filter holds the company
+            }
+        });
+    }
+
     private final BroadcastReceiver btState = new BroadcastReceiver() {
         @Override
         public void onReceive(Context c, Intent i) {
@@ -172,6 +193,7 @@ public class RelayService extends Service {
         }
         registerReceiver(btState, new IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED));
         handler.post(restart);
+        handler.post(hubSync);
     }
 
     @Override
@@ -239,7 +261,12 @@ public class RelayService extends Service {
         if (rec == null) return;
         byte[] d = rec.getManufacturerSpecificData(settings.company());
         SnAdvert a = SnAdvert.parse(d);
-        if (a == null || !settings.watches(a.wearableId)) return;
+        if (a == null) return;
+        if (!settings.watches(a.wearableId)) {
+            // This site's wearable, not on the list: set up after the QR was scanned?
+            if (SystemClock.elapsedRealtime() - lastSync > HubSync.UNKNOWN_MS) syncHub();
+            return;
+        }
         byte[] batt = rec.getServiceData(BATT_UUID);
 
         Heard h = new Heard();

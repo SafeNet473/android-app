@@ -50,6 +50,18 @@ safenet://setup?u=<webhook URL>&c=FFFE&s=<site>&w=<wid>:<name>,<wid>:<name>
 `u` (including `/phone/<token>`), `s` and each name are URL-encoded. `c` is the
 company ID in hex (FFFE if missing). No `w` means "every SafeNet wearable heard".
 
+### Wearer list from the hub
+
+The QR code is a snapshot. A wearable set up later, or set up again under a new
+number, would be ignored, so the app keeps the list in step with the hub:
+`GET <webhook URL>/wearers` (that is, `/phone/<token>/wearers`, through the same
+tunnel route) returns `{"company": "FFFE", "site": "...", "wearers": [{"id": 91,
+"name": "Alice"}]}`. The app asks when the service starts, every 15 minutes, and
+when it hears a wearable of its company that is not on its list (at most every
+2 minutes). The hub's list replaces the one on the phone, including one typed
+in Settings; an empty list is ignored. Only for a webhook with `/phone/` in its
+path (a SafeNet hub).
+
 To try it without a QR code (emulator or a test phone over adb):
 
 ```
