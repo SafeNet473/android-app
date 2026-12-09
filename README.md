@@ -56,9 +56,9 @@ The QR code is a snapshot. A wearable set up later, or set up again under a new
 number, would be ignored, so the app keeps the list in step with the hub:
 `GET <webhook URL>/wearers` (that is, `/phone/<token>/wearers`, through the same
 tunnel route) returns `{"company": "FFFE", "site": "...", "wearers": [{"id": 91,
-"name": "Alice"}]}`. The app asks when the service starts, every 15 minutes, and
-when it hears a wearable of its company that is not on its list (at most every
-2 minutes). The hub's list replaces the one on the phone, including one typed
+"name": "Alice"}]}`. The app asks when the service starts, every minute, when the
+home screen opens, and when it hears a wearable of its company that is not on
+its list (at most every 15 s). The hub's list replaces the one on the phone, including one typed
 in Settings; an empty list is ignored. Only for a webhook with `/phone/` in its
 path (a SafeNet hub).
 

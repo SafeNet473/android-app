@@ -66,6 +66,11 @@ public class MainActivity extends Activity {
         if (statusBox == null) return;
         setTitle(settings.site().isEmpty() ? "SafeNet" : "SafeNet - " + settings.site());
         handler.post(refresh);
+        // The wearer list from the hub, now (the service also asks every minute).
+        final Settings st = new Settings(this);
+        HubSync.start(st, changed -> {
+            if (changed && st.running()) runOnUiThread(() -> RelayService.restart(this));
+        });
     }
 
     @Override

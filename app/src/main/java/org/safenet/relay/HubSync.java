@@ -22,12 +22,15 @@ import java.util.List;
  *    "wearers": [{"id": 91, "name": "Alice"}, ...]}
  *
  * The service asks when it starts, every EVERY_MS, and when it hears a
- * wearable of this site that is not on its list (at most every UNKNOWN_MS).
+ * wearable of this site that is not on its list (at most every UNKNOWN_MS);
+ * the home screen asks each time it opens.
  */
 final class HubSync {
     private static final String TAG = "SafeNetRelay";
-    static final long EVERY_MS = 15 * 60 * 1000L;
-    static final long UNKNOWN_MS = 2 * 60 * 1000L;
+    /* Often enough that a wearable set up or removed on the dashboard shows
+     * on the phone within a minute (demos); a GET of under 1 kB each time. */
+    static final long EVERY_MS = 60 * 1000L;
+    static final long UNKNOWN_MS = 15 * 1000L;
 
     interface Done {
         /** On the fetch thread. companyChanged: the scan filter must be set again. */
