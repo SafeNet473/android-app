@@ -188,7 +188,7 @@ public class MainActivity extends Activity {
         c.addView(ui.row("Last heard", h == null ? "not heard yet" : RelayService.ago(now - h.atMs)));
         if (h != null) {
             c.addView(ui.row("Signal", signalWords(h.rssi) + " (" + h.rssi + " dBm)"));
-            c.addView(ui.row("Battery", h.battPct == SnAdvert.BATT_UNKNOWN ? "unknown" : h.battPct + "%"));
+            c.addView(ui.row("Battery", batteryWords(h.battPct, h.battMv)));
             if (h.worn != null) c.addView(ui.row("Worn", h.worn ? "yes" : "NO, not on the wrist"));
         }
         Settings.LastAlert la = settings.lastAlert(id);
@@ -203,6 +203,13 @@ public class MainActivity extends Activity {
         if (rssi >= -70) return "strong";
         if (rssi >= -85) return "good";
         return "weak";
+    }
+
+    /** "87% (4.00 V)", or whichever half is known. */
+    static String batteryWords(int pct, int mv) {
+        String v = mv > 0 ? String.format(Locale.US, "%.2f V", mv / 1000.0) : null;
+        if (pct == SnAdvert.BATT_UNKNOWN) return v == null ? "unknown" : v;
+        return v == null ? pct + "%" : pct + "% (" + v + ")";
     }
 
     private static String clock(long wallMs) {
