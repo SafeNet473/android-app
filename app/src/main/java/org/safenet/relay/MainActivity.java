@@ -2,6 +2,8 @@ package org.safenet.relay;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.location.Location;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -29,7 +31,7 @@ public class MainActivity extends Activity {
 
     private Ui ui;
     private Settings settings;
-    private LinearLayout statusBox, alertBox, wearerBox;
+    private LinearLayout statusBox, alertBox, wearerBox, locationBox;
     private final Handler handler = new Handler(Looper.getMainLooper());
 
     private final Runnable refresh = new Runnable() {
@@ -55,9 +57,11 @@ public class MainActivity extends Activity {
         statusBox = ui.column();
         alertBox = ui.column();
         wearerBox = ui.column();
+        locationBox = ui.column();
         page.addView(statusBox);
         page.addView(alertBox);
         page.addView(wearerBox);
+        page.addView(locationBox);
     }
 
     @Override
@@ -65,6 +69,7 @@ public class MainActivity extends Activity {
         super.onResume();
         if (statusBox == null) return;
         setTitle(settings.site().isEmpty() ? "SafeNet" : "SafeNet - " + settings.site());
+        if (settings.shareLocation()) PhoneLocation.refresh(this);
         handler.post(refresh);
         // The wearer list from the hub, now (the service also asks every minute).
         final Settings st = new Settings(this);
@@ -104,6 +109,57 @@ public class MainActivity extends Activity {
         renderStatus();
         renderAlerts();
         renderWearers();
+        renderLocation();
+    }
+
+    /* ---- this phone's location (what an alert would send) ---- */
+
+    private void renderLocation() {
+        locationBox.removeAllViews();
+        LinearLayout c = ui.card(Ui.CARD_BG);
+        c.addView(ui.text("This phone's location", 20, Ui.TEXT, true));
+        c.addView(ui.label("Added to every alert this phone sends, so helpers know where to go."));
+        if (!settings.shareLocation()) {
+            c.addView(ui.body("Off: alerts are sent without a location (Settings)."));
+            locationBox.addView(c);
+            return;
+        }
+        if (!PhoneLocation.permitted(this)) {
+            c.addView(ui.body("Location is not allowed for SafeNet, so alerts go out without it."));
+            c.addView(ui.plainButton("Allow location", () -> startActivity(new Intent(
+                    android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + getPackageName())))));
+            locationBox.addView(c);
+            return;
+        }
+        if (!PhoneLocation.switchedOn(this)) {
+            c.addView(ui.body("Location is switched off on this phone. Turn it on in quick settings."));
+        }
+        final Location l = PhoneLocation.best(this);
+        if (l == null) {
+            c.addView(ui.row("Location", PhoneLocation.busy() ? "finding..." : "none yet"));
+        } else {
+            c.addView(ui.row("Location", String.format(Locale.US, "%.5f, %.5f", l.getLatitude(), l.getLongitude())));
+            c.addView(ui.row("Accuracy", "+-" + Math.round(l.getAccuracy()) + " m"));
+            c.addView(ui.row("Fix", PhoneLocation.ageWords(PhoneLocation.ageMs(l))
+                    + (l.getProvider() == null ? "" : ", from " + l.getProvider())));
+        }
+        if (PhoneLocation.busy()) {
+            c.addView(ui.label("Getting a new fix..."));
+        } else if (!PhoneLocation.lastError().isEmpty()) {
+            c.addView(ui.label(capitalise(PhoneLocation.lastError()) + "."));
+        }
+        if (l != null) {
+            c.addView(ui.plainButton("Open in Maps", () -> startActivity(new Intent(Intent.ACTION_VIEW,
+                    Uri.parse(PhoneLocation.mapUrl(l))))));
+        }
+        if (!PhoneLocation.busy()) {
+            c.addView(ui.plainButton("Update now", () -> {
+                PhoneLocation.refresh(this);
+                render();
+            }));
+        }
+        locationBox.addView(c);
     }
 
     /* ---- service status ---- */
@@ -188,7 +244,7 @@ public class MainActivity extends Activity {
         c.addView(ui.row("Last heard", h == null ? "not heard yet" : RelayService.ago(now - h.atMs)));
         if (h != null) {
             c.addView(ui.row("Signal", signalWords(h.rssi) + " (" + h.rssi + " dBm)"));
-            c.addView(ui.row("Battery", batteryWords(h.battPct, h.battMv)));
+            c.addView(ui.row("Battery", batteryWords(h.battPct, h.battMv, h.battState)));
             if (h.worn != null) c.addView(ui.row("Worn", h.worn ? "yes" : "NO, not on the wrist"));
         }
         Settings.LastAlert la = settings.lastAlert(id);
@@ -205,11 +261,16 @@ public class MainActivity extends Activity {
         return "weak";
     }
 
-    /** "87% (4.00 V)", or whichever half is known. */
-    static String batteryWords(int pct, int mv) {
+    /** "87% (4.00 V)", or whichever half is known, then the charger state if sent
+     *  ("100% (4.18 V), on battery"). The percent reads 100% at or above 4.15 V and a
+     *  full charge is about 4.22 V, so the voltage is what shows the first day of use. */
+    static String batteryWords(int pct, int mv, int state) {
         String v = mv > 0 ? String.format(Locale.US, "%.2f V", mv / 1000.0) : null;
-        if (pct == SnAdvert.BATT_UNKNOWN) return v == null ? "unknown" : v;
-        return v == null ? pct + "%" : pct + "% (" + v + ")";
+        String t;
+        if (pct == SnAdvert.BATT_UNKNOWN) t = v == null ? "unknown" : v;
+        else t = v == null ? pct + "%" : pct + "% (" + v + ")";
+        String st = SnAdvert.batteryStateWords(state);
+        return st.isEmpty() ? t : t + ", " + st;
     }
 
     private static String clock(long wallMs) {

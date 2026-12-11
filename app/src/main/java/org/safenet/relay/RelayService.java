@@ -48,7 +48,7 @@ public class RelayService extends Service {
 
     /** What the screen shows: last advert per wearable. */
     static final class Heard {
-        int id, seq, kind, rssi, battPct = SnAdvert.BATT_UNKNOWN, battMv;
+        int id, seq, kind, rssi, battPct = SnAdvert.BATT_UNKNOWN, battMv, battState;
         Boolean worn;
         long atMs;
         String hex;
@@ -179,7 +179,19 @@ public class RelayService extends Service {
         Notification n = statusNotification("Starting...");
         try {
             if (Build.VERSION.SDK_INT >= 29) {
-                startForeground(STATUS_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
+                /* Also a location service, when location is allowed: Android only gives
+                 * a fresh fix to a background app that runs one (or has "all the time"). */
+                int type = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE;
+                boolean loc = PhoneLocation.permitted(this);
+                try {
+                    startForeground(STATUS_ID, n, loc ? type | ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION : type);
+                } catch (SecurityException e) {
+                    if (!loc) throw e;
+                    /* Started in the background (e.g. at boot): Android 14 refuses the
+                     * location type then. Run without it; the next app open restarts us. */
+                    Log.w(TAG, "foreground without location: " + e);
+                    startForeground(STATUS_ID, n, type);
+                }
             } else {
                 startForeground(STATUS_ID, n);
             }
@@ -277,12 +289,14 @@ public class RelayService extends Service {
         h.rssi = r.getRssi();
         h.battPct = SnAdvert.batteryPct(batt);
         h.battMv = SnAdvert.batteryMv(batt);
+        h.battState = SnAdvert.batteryState(batt);
         h.atMs = SystemClock.elapsedRealtime();
         h.hex = SnAdvert.hex(d);
         Heard prev = HEARD.get(a.wearableId);
         if (h.battPct == SnAdvert.BATT_UNKNOWN && prev != null) { // battery AD not in every packet
             h.battPct = prev.battPct;
             h.battMv = prev.battMv;
+            h.battState = prev.battState;
         }
         HEARD.put(a.wearableId, h);
 
@@ -360,6 +374,7 @@ public class RelayService extends Service {
         settings.setLastAlert(id, a.eventKind, System.currentTimeMillis(), "waiting for the wearer");
         AlertSender.notifyPending(this, id, a.eventKind, System.currentTimeMillis() + grace);
 
+        if (settings.shareLocation()) PhoneLocation.refresh(this);
         handler.postDelayed(p.task, grace);
         Log.i(TAG, "wearable " + id + ": " + SnAdvert.kindName(a.eventKind) + ", sending in "
                 + grace / 1000 + " s unless cancelled");

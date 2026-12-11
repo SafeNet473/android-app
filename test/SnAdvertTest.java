@@ -26,6 +26,13 @@ public class SnAdvertTest {
               "battery 87 %, 4.00 V");
         check(SnAdvert.batteryPct(b(0xff, 0, 0)) == SnAdvert.BATT_UNKNOWN
               && SnAdvert.batteryPct(null) == SnAdvert.BATT_UNKNOWN, "battery unknown");
+        check(SnAdvert.batteryState(b(100, 1, 209)) == SnAdvert.BST_DISCHARGING
+              && SnAdvert.batteryStateWords(SnAdvert.BST_DISCHARGING).equals("on battery"),
+              "battery state: on battery");
+        check(SnAdvert.batteryState(b(99, 2, 211)) == SnAdvert.BST_CHARGING
+              && SnAdvert.batteryState(b(50, 9, 0)) == SnAdvert.BST_UNKNOWN
+              && SnAdvert.batteryState(b(50)) == SnAdvert.BST_UNKNOWN, "battery state");
+        check(SnAdvert.batteryStateWords(SnAdvert.BST_UNKNOWN).isEmpty(), "no state words for old wearables");
         check(SnAdvert.graceMs(SnAdvert.KIND_FALL) == 20000 && SnAdvert.graceMs(SnAdvert.KIND_SOS) == 5000,
               "grace periods match safenet_proto.h");
         check(SnAdvert.kindName(3).equals("CANCEL"), "kind names");

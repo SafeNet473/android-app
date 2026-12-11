@@ -216,11 +216,13 @@ public class SetupActivity extends Activity {
                         + "SafeNet also adds this phone's location to an alert, so helpers know where to go. "
                         + "It is never tracked or sent at other times.",
                 sdk >= 31, Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION));
-        if (sdk == 29 || sdk == 30) {
+        if (sdk >= 29) {
             l.add(new PermStep(PermStep.RUNTIME, "Location all the time",
-                    "So the phone keeps hearing the wearable with the screen off, choose \"Allow all the time\" "
-                            + "on the next screen.",
-                    false, Manifest.permission.ACCESS_BACKGROUND_LOCATION));
+                    (sdk <= 30 ? "So the phone keeps hearing the wearable with the screen off, choose "
+                            : "So an alert can carry a fresh location while the app is closed, choose ")
+                            + "\"Allow all the time\" on the next screen. SafeNet only looks up the location "
+                            + "when an alert starts or this app is open.",
+                    sdk >= 31, Manifest.permission.ACCESS_BACKGROUND_LOCATION));
         }
         if (sdk >= 33) {
             l.add(new PermStep(PermStep.RUNTIME, "Notifications",

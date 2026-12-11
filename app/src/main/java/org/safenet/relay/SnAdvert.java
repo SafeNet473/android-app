@@ -31,6 +31,8 @@ public final class SnAdvert {
     public static final long GRACE_SOS_MS = 5000;
 
     public static final int BATT_UNKNOWN = 0xFF;
+    /** sn_batt_t.state (safenet_proto.h enum sn_batt_state). */
+    public static final int BST_UNKNOWN = 0, BST_DISCHARGING = 1, BST_CHARGING = 2, BST_FULL = 3, BST_FAULT = 4;
 
     public final int wearableId;
     public final int connCount;
@@ -73,6 +75,24 @@ public final class SnAdvert {
     /** Battery voltage in mV from the 0x180F service data, 0 = unknown. */
     public static int batteryMv(byte[] svc) {
         return svc == null || svc.length < 3 ? 0 : (svc[2] & 0xff) * 20;
+    }
+
+    /** Charger state from the 0x180F service data (BST_*), BST_UNKNOWN if absent. */
+    public static int batteryState(byte[] svc) {
+        if (svc == null || svc.length < 2) return BST_UNKNOWN;
+        int st = svc[1] & 0xff;
+        return st <= BST_FAULT ? st : BST_UNKNOWN;
+    }
+
+    /** "on battery", "charging", "charged (on USB)", "CHARGER FAULT", or "" if not sent. */
+    public static String batteryStateWords(int state) {
+        switch (state) {
+            case BST_DISCHARGING: return "on battery";
+            case BST_CHARGING: return "charging";
+            case BST_FULL: return "charged (on USB)";
+            case BST_FAULT: return "CHARGER FAULT";
+            default: return "";
+        }
     }
 
     public static long graceMs(int kind) {

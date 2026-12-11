@@ -16,9 +16,13 @@ import java.util.Map;
  * The setup link the dashboard shows as a QR code (plain Java, no Android,
  * so test/SetupLinkTest.java can run it on the host):
  *
- *   safenet://setup?u=<webhook URL>&c=FFFE&s=<site>&w=<wid>:<name>,<wid>:<name>
+ *   safenet://setup?u=<webhook URL>&c=FFFE&s=<site>&w=<wid>:<name>,...[&n=<ntfy topic>[&ns=<ntfy server>]]
  *
- * u, s and each name are URL-encoded. Each wearer item is split on ',' and
+ * n, ns (optional): the Pi's NTFY_TOPIC, and NTFY_SERVER when it is not ntfy.sh
+ * (safenet-rpi phone_setup_uri). The app pushes there itself when it can't reach
+ * the dashboard. A full URL in n is taken as is. A bad n/ns is ignored (no push),
+ * never a reason to refuse the setup.
+ * u, s, n, ns and each name are URL-encoded. Each wearer item is split on ',' and
  * ':' before decoding, so a name may hold an encoded comma or colon.
  */
 public final class SetupLink {
@@ -43,12 +47,15 @@ public final class SetupLink {
     }
 
     public final String webhookUrl;
+    /** Full ntfy URL (server/topic), or "" if the link has none. */
+    public final String ntfyUrl;
     public final int company;
     public final String site;
     public final List<Wearer> wearers;
 
-    private SetupLink(String webhookUrl, int company, String site, List<Wearer> wearers) {
+    private SetupLink(String webhookUrl, String ntfyUrl, int company, String site, List<Wearer> wearers) {
         this.webhookUrl = webhookUrl;
+        this.ntfyUrl = ntfyUrl;
         this.company = company;
         this.site = site;
         this.wearers = Collections.unmodifiableList(wearers);
@@ -70,7 +77,7 @@ public final class SetupLink {
         int q = link.indexOf('?');
         if (q < 0) throw new IllegalArgumentException("The setup link has no settings in it.");
 
-        String url = null, site = "", comp = null, w = "";
+        String url = null, site = "", comp = null, w = "", ntfy = "", ntfyServer = "";
         for (String kv : link.substring(q + 1).split("&")) {
             int eq = kv.indexOf('=');
             String k = eq < 0 ? kv : kv.substring(0, eq);
@@ -78,6 +85,8 @@ public final class SetupLink {
             if (k.equals("u")) url = decode(v).trim();
             else if (k.equals("s")) site = decode(v).trim();
             else if (k.equals("c")) comp = decode(v).trim();
+            else if (k.equals("n")) ntfy = decode(v).trim();
+            else if (k.equals("ns")) ntfyServer = decode(v).trim();
             else if (k.equals("w")) w = v; // decoded per item below
         }
 
@@ -92,7 +101,7 @@ public final class SetupLink {
             company = parseCompany(comp);
             if (company < 0) throw new IllegalArgumentException("The company ID is not valid: " + comp);
         }
-        return new SetupLink(url, company, site, parseWearers(w));
+        return new SetupLink(url, ntfyUrlOf(ntfy, ntfyServer), company, site, parseWearers(w));
     }
 
     /** Company ID from hex text ("FFFE", "0xfffe"), or -1. */
@@ -103,6 +112,30 @@ public final class SetupLink {
         } catch (NumberFormatException e) {
             return -1;
         }
+    }
+
+    /**
+     * The ntfy URL for a setting: a full http(s) URL as is, a bare topic on
+     * ntfy.sh, "" for none.
+     */
+    public static String ntfyUrlOf(String setting) {
+        return ntfyUrlOf(setting, "");
+    }
+
+    /**
+     * The ntfy URL from a topic (or full URL) and a server ("" = ntfy.sh). "" when
+     * there is no topic, or the topic or server is not usable.
+     */
+    public static String ntfyUrlOf(String topic, String server) {
+        String t = topic == null ? "" : topic.trim();
+        if (t.isEmpty()) return "";
+        if (hostOf(t) != null) return t;
+        if (!t.matches("[A-Za-z0-9_-]{1,64}")) return "";
+        String srv = server == null ? "" : server.trim();
+        while (srv.endsWith("/")) srv = srv.substring(0, srv.length() - 1);
+        if (srv.isEmpty()) srv = "https://ntfy.sh";
+        else if (hostOf(srv) == null) return "";
+        return srv + "/" + t;
     }
 
     /** "host" or "host:port" of an http(s) URL, or null if it is not one. */

@@ -17,7 +17,7 @@ import java.util.List;
 public class SettingsActivity extends Activity {
     private Ui ui;
     private Settings settings;
-    private EditText sms, webhook, company, site, wearers;
+    private EditText sms, webhook, ntfy, company, site, wearers;
     private CheckBox shareLoc;
 
     @Override
@@ -46,6 +46,8 @@ public class SettingsActivity extends Activity {
         col.addView(ui.heading("Alerts"));
         webhook = ui.field(col, "Dashboard address (webhook, receives JSON)", settings.webhookUrl(),
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        ntfy = ui.field(col, "Push when the dashboard can't be reached (ntfy topic or URL)",
+                settings.ntfy(), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         sms = ui.field(col, "Text messages to (numbers, comma separated)", settings.smsNumbers(),
                 InputType.TYPE_CLASS_PHONE);
         shareLoc = new CheckBox(this);
@@ -95,6 +97,11 @@ public class SettingsActivity extends Activity {
             toast("The dashboard address must start with http:// or https://");
             return;
         }
+        String push = ntfy.getText().toString().trim();
+        if (!push.isEmpty() && (push.contains(" ") || (push.contains("/") && SetupLink.hostOf(push) == null))) {
+            toast("ntfy: a topic name, or an address starting with https://");
+            return;
+        }
         List<SetupLink.Wearer> ws;
         try {
             ws = SetupLink.parseWearerLines(wearers.getText().toString());
@@ -102,7 +109,7 @@ public class SettingsActivity extends Activity {
             toast(e.getMessage());
             return;
         }
-        settings.save(sms.getText().toString(), url, c, site.getText().toString(), ws, shareLoc.isChecked());
+        settings.save(sms.getText().toString(), url, push, c, site.getText().toString(), ws, shareLoc.isChecked());
         if (settings.running()) RelayService.restart(this);
         toast("Saved");
         finish();

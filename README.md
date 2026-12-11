@@ -44,11 +44,13 @@ To change things later: menu > **Settings** (raw fields, start/stop) or menu >
 The dashboard's `GET /setup/phone-qr?pin=<pin>` returns it:
 
 ```
-safenet://setup?u=<webhook URL>&c=FFFE&s=<site>&w=<wid>:<name>,<wid>:<name>
+safenet://setup?u=<webhook URL>&c=FFFE&s=<site>&w=<wid>:<name>,<wid>:<name>[&n=<ntfy topic>[&ns=<ntfy server>]]
 ```
 
 `u` (including `/phone/<token>`), `s` and each name are URL-encoded. `c` is the
 company ID in hex (FFFE if missing). No `w` means "every SafeNet wearable heard".
+`n` (optional) is the Pi's `NTFY_TOPIC`, `ns` its `NTFY_SERVER` when that is not ntfy.sh.
+A bad `n`/`ns` is ignored (no push) rather than refusing the setup.
 
 ### Wearer list from the hub
 
@@ -84,9 +86,16 @@ Unchanged from 0.1, so the Pi accepts it as before:
 `type` is `alert`, `cancel` or `test`. `tools/relay_webhook.py` is a minimal
 receiver for testing without the Pi.
 
+**No hub reachable:** if the dashboard address is empty or its first POST fails,
+the app also pushes the alert's text to the ntfy URL (Settings, or `n` from the
+QR; a bare topic means ntfy.sh), so the ntfy app hears falls with the Pi off.
+That needs internet on the phone. If a later retry reaches the dashboard, the
+hub pushes as well: two pushes rather than none. SMS goes out from this phone's
+own SIM either way (not Twilio; Twilio is the Pi's phone call).
+
 ## How it stays running
 
-- **A foreground service** (type `connectedDevice`) with a permanent notification.
+- **A foreground service** (type `connectedDevice`, plus `location` when location is allowed and the app was opened, so an alert can get a fresh fix) with a permanent notification.
   Android lets these run through Doze.
 - **A scan filter** on the company ID. With the screen off, Android drops scans
   that have no filter.

@@ -19,6 +19,9 @@ final class Settings {
 
     String smsNumbers() { return p.getString("sms", ""); }
     String webhookUrl() { return p.getString("webhook", ""); }
+    /** ntfy push, used when the dashboard can't be reached: a full URL or a bare ntfy.sh topic. */
+    String ntfy() { return p.getString("ntfy", ""); }
+    String ntfyUrl() { return SetupLink.ntfyUrlOf(ntfy()); }
     /** The site's name from the setup QR, e.g. "Sunrise House". "" if none. */
     String site() { return p.getString("site", ""); }
     /** The customer's company ID (manufacturer ID in the advert); 0xFFFF = unprovisioned SafeNet. */
@@ -39,16 +42,20 @@ final class Settings {
         }
     }
 
-    /** Applies a scanned setup link. SMS numbers and the location choice stay as they are. */
+    /** Applies a scanned setup link. SMS numbers, the location choice and (when the link has
+     * none) the ntfy push stay as they are. */
     void applySetup(SetupLink l) {
-        p.edit().putString("webhook", l.webhookUrl).putInt("company", l.company)
+        SharedPreferences.Editor e = p.edit();
+        if (!l.ntfyUrl.isEmpty()) e.putString("ntfy", l.ntfyUrl);
+        e.putString("webhook", l.webhookUrl).putInt("company", l.company)
                 .putString("site", l.site).putString("wearers", SetupLink.encodeWearers(l.wearers))
                 .remove("watch").apply();
     }
 
-    void save(String sms, String webhook, int company, String site, List<SetupLink.Wearer> wearers,
-              boolean shareLocation) {
+    void save(String sms, String webhook, String ntfy, int company, String site,
+              List<SetupLink.Wearer> wearers, boolean shareLocation) {
         p.edit().putString("sms", sms.trim()).putString("webhook", webhook.trim())
+                .putString("ntfy", ntfy.trim())
                 .putInt("company", company).putString("site", site.trim())
                 .putString("wearers", SetupLink.encodeWearers(wearers)).remove("watch")
                 .putBoolean("share_location", shareLocation).apply();

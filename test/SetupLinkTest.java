@@ -44,6 +44,20 @@ public class SetupLinkTest {
         check(throwsOn("safenet://setup?u=http%3A%2F%2Fpi%2Fx&c=XYZ"), "bad company");
         check(throwsOn("safenet://setup?u=http%3A%2F%2Fpi%2Fx&w=12:Anchor"), "wearer ID below 64");
         check(throwsOn("safenet://setup?u=http%3A%2F%2Fpi%2Fx&w=abc:Name"), "wearer ID not a number");
+        // The Pi's form (safenet-rpi phone_setup_uri): n=<topic>, ns=<server> unless ntfy.sh.
+        SetupLink n = SetupLink.parse("safenet://setup?u=http%3A%2F%2Fpi%2Fp&c=FFFE&s=x&w=64:Ada&n=safenet-g17");
+        check(n.ntfyUrl.equals("https://ntfy.sh/safenet-g17") && n.wearers.size() == 1, "n= topic on ntfy.sh");
+        check(SetupLink.parse("safenet://setup?u=http%3A%2F%2Fpi%2Fp&w=64:Ada&n=g17&ns=https%3A%2F%2Fntfy.example.org")
+              .ntfyUrl.equals("https://ntfy.example.org/g17"), "ns= own server");
+        check(SetupLink.parse("safenet://setup?u=http%3A%2F%2Fpi%2Fp&n=https%3A%2F%2Fntfy.sh%2Fpi5-alerts")
+              .ntfyUrl.equals("https://ntfy.sh/pi5-alerts"), "n= full URL kept");
+        check(SetupLink.parse("safenet://setup?u=http%3A%2F%2Fpi%2Fp").ntfyUrl.isEmpty(), "no n= no push");
+        check(SetupLink.parse("safenet://setup?u=http%3A%2F%2Fpi%2Fp&n=ftp%3A%2F%2Fx").ntfyUrl.isEmpty()
+              && SetupLink.parse("safenet://setup?u=http%3A%2F%2Fpi%2Fp&n=g17&ns=ftp%3A%2F%2Fx").ntfyUrl.isEmpty(),
+              "bad n/ns: no push, setup still works");
+        check(SetupLink.ntfyUrlOf("pi5-alerts").equals("https://ntfy.sh/pi5-alerts"), "bare topic on ntfy.sh");
+        check(SetupLink.ntfyUrlOf(" https://ntfy.example.org/t ").equals("https://ntfy.example.org/t"), "full URL kept");
+        check(SetupLink.ntfyUrlOf("").isEmpty(), "empty stays empty");
 
         String stored = SetupLink.encodeWearers(l.wearers);
         check(SetupLink.encodeWearers(SetupLink.parseWearers(stored)).equals(stored), "stored form round-trips");
